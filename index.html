@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SyncWave</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#fff;margin:0;padding:16px}
+.card{background:#1e1e1e;padding:12px;border-radius:8px;margin:8px 0}
+button{padding:8px 12px;margin:4px;background:#2d6cdf;color:#fff;border:none;border-radius:6px}
+input{padding:8px;margin:4px;width:90%}
+#role{font-weight:bold;color:#6cf}
+</style>
+</head>
+<body>
+<h2>SyncWave</h2>
+<div class="card">
+  <input id="code" placeholder="Room code">
+  <button onclick="create()">Create (Host)</button>
+  <button onclick="join()">Join</button>
+  <span id="status"></span>
+</div>
+<div id="hostpanel" style="display:none">
+  <div class="card">
+    <p>Host mode. Pick an audio/video file:</p>
+    <input type="file" id="file" accept="audio/*,video/*">
+    <button onclick="sendFile()">Send to receivers</button>
+    <span id="sendstatus"></span>
+  </div>
+  <div class="card">
+    <p>Or YouTube URL:</p>
+    <input id="yt" placeholder="https://youtube.com/watch?v=...">
+    <button onclick="loadYT()">Load YouTube</button>
+  </div>
+  <div class="card">
+    <button onclick="play()">Play</button>
+    <button onclick="pause()">Pause</button>
+    <video id="a" controls style="width:100%;max-height:200px"></video>
+  </div>
+</div>
+<div id="recvpanel" style="display:none">
+  <div class="card">
+    <p>Receiver mode. Waiting for host audio...</p>
+    <span id="recvstatus"></span>
+    <video id="ra" controls style="width:100%;max-height:200px"></video>
+    <button onclick="play()">Play</button>
+    <button onclick="pause()">Pause</button>
+  </div>
+</div>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+const socket=io();
+let code=null, role=null, offset=0, chunks=[], totalChunks=0, meta=null;
+function create(){ code=Math.random().toString(36).substring(2,6).toUpperCase(); socket.emit('create',code); document.getElementById('status').textContent='Created '+code; role='host'; document.getElementById('hostpanel').style.display='block'; }
+function join(){ code=document.getElementById('code').value.toUpperCase().trim(); if(!code) return; socket.emit('join',code); }
+socket.on('joined',c=>{ code=c; document.getElementById('status').textContent='In room '+c; if(role!=='host'){ role='receiver'; document.getElementById('recvpanel').style.display='block'; } });
+socket.on('err',m=>{ document.getElementById('status').textContent='Error: '+m; });
+socket.on('filemeta',m=>{ meta=m; chunks=[]; totalChunks=m.total; if(role==='receiver') document.getElementById('recvstatus').textContent='Receiving file...'; });
+socket.on('filechunk',d=>{ chunks[d.idx]=d.data; totalChunks=d.total; const got=chunks.filter(Boolean).length; if(role==='receiver') document.getElementById('recvstatus').textContent='Received '+got+'/'+totalChunks; if(got===totalChunks && totalChunks>0) assemble(); });
+socket.on('filedone',()=>{ if(role==='receiver' && chunks.filter(Boolean).length===totalChunks) assemble(); });
+function assemble(){ const b64=chunks.join(''); const bin=atob(b64); const arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i); const blob=new Blob([arr],{type:meta.mime}); const url=URL.createObjectURL(blob); if(role==='receiver'){ const a=document.getElementById('ra'); a.src=url; a.load(); document.getElementById('recvstatus').textContent='Ready'; } else { const a=document.getElementById('a'); a.src=url; } }
+function sendFile(){ const f=document.getElementById('file').files[0]; if(!f) return; const r=new FileReader(); r.onload=e=>{ const b64=e.target.result.split(',')[1]; const chunkSize=32768; const total=Math.ceil(b64.length/chunkSize); socket.emit('filemeta',{code,meta:{name:f.name,mime:f.type,size:f.size,total}}); let i=0; const send=()=>{ if(i>=total) return; const slice=b64.slice(i*chunkSize,(i+1)*chunkSize); socket.emit('filechunk',{code,idx:i,total,data:slice}); i++; document.getElementById('sendstatus').textContent='Sending '+(i)+'/'+total; setTimeout(send,0); }; send(); }; r.readAsDataURL(f); }
+socket.on('state',s=>{ const el = role==='host'?document.getElementById('a'):document.getElementById('ra'); if(s.yt){ if(el.tagName!=='IFRAME'){ const iframe=document.createElement('iframe'); iframe.id=role==='host'?'a':'ra'; iframe.src='https://www.youtube.com/embed/'+s.yt+'?enablejsapi=1&autoplay=0'; iframe.style.width='100%'; iframe.style.height='200px'; el.parentNode.replaceChild(iframe,el); } return; } if(!el.src && !el.srcObject) return; if(s.playing){ const delay=Math.max(0,s.startAt-Date.now()-offset); setTimeout(()=>{ try{el.currentTime=s.pos/1000;}catch(e){} el.play().catch(()=>{}); },delay); } else { el.pause(); try{el.currentTime=s.pos/1000;}catch(e){} } });
+function loadYT(){ const url=document.getElementById('yt').value; const m=url.match(/(?:v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/); if(!m) return; socket.emit('cmd',{code,type:'loadyt',payload:{vid:m[1]}}); }
+function play(){ const el = role==='host'?document.getElementById('a'):document.getElementById('ra'); socket.emit('cmd',{code,type:'play',payload:{pos:el.currentTime*1000}}); }
+function pause(){ const el = role==='host'?document.getElementById('a'):document.getElementById('ra'); socket.emit('cmd',{code,type:'pause',payload:{pos:el.currentTime*1000}}); }
+setInterval(()=>{ const t=Date.now(); socket.emit('ping',t); },2000);
+socket.on('pong',d=>{ const rtt=Date.now()-t; offset=d.now-(t+rtt/2); });
+</script>
+</body>
+</html>
