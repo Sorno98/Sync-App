@@ -49,6 +49,10 @@ input{padding:8px;margin:4px;width:90%}
 </div>
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 <script>
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+<script>
 const socket=io();
 let code=null, role=null, offset=0, chunks=[], totalChunks=0, meta=null;
 function create(){ code=Math.random().toString(36).substring(2,6).toUpperCase(); socket.emit('create',code); document.getElementById('status').textContent='Created '+code; role='host'; document.getElementById('hostpanel').style.display='block'; }
